@@ -13,8 +13,10 @@ name: Close outside pull requests
 # and open a PR with it. It is matched on three facts at once: the account type is `Bot`
 # (which no person's account can be), the numeric user id is the App bot's own (ids are
 # never reused, so this is the identity rather than a name), and the login is that App's in
-# either spelling (`…[bot]` as REST and webhooks send it, bare as GraphQL reports it). All
-# three must hold, so a rename fails closed: the PR is closed, nobody else is let in.
+# either spelling. The event payload always carries `…[bot]`; the bare form is how GraphQL
+# reports the same account and is accepted only so the two spellings cannot drift apart —
+# the type and id checks still apply to it. All three must hold, so a rename fails closed:
+# the PR is closed, nobody else is let in.
 #
 # Runs on `pull_request_target`, which executes in the BASE repo's context with a token
 # that can comment and close — a plain `pull_request` from a fork gets a read-only token

@@ -65,6 +65,8 @@ dev = [
     "google-cloud-secret-manager>=2.20",
     "mypy>=1.14",
     "pytest>=8.3",
+    # Read by tools/tests/test_pr_auto_close.py to load the workflow it evaluates.
+    "pyyaml>=6.0",
     "ruff>=0.9",
     "types-pyyaml>=6.0.12.20260815",
 ]

@@ -10,7 +10,9 @@ The grammar is the subset the workflow uses — ``!``, ``&&``, ``||``, parenthes
 ``!=``, single-quoted strings, integers and dotted payload paths — and anything else is a
 parse error, so widening the expression means widening this file on purpose. Comparison
 follows GitHub's rules for the cases that arise here: strings compare case-insensitively,
-and a missing property is null.
+and a missing property is null. GitHub's coercion between types (``'1' == 1`` is true there)
+is deliberately not modelled: comparing a string with a number raises, so an edit that
+starts relying on coercion fails here loudly rather than being judged by different rules.
 """
 
 from __future__ import annotations
@@ -54,8 +56,12 @@ def _tokens(expr: str) -> list[tuple[str, Any]]:
 
 
 def _equal(a: Any, b: Any) -> bool:
+    if a is None or b is None:
+        return a is b
     if isinstance(a, str) and isinstance(b, str):
         return a.lower() == b.lower()
+    if isinstance(a, str) != isinstance(b, str):
+        raise ValueError(f"mixed-type comparison {a!r} == {b!r} is not modelled")
     return bool(a == b)
 
 
