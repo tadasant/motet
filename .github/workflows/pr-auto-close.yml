@@ -5,6 +5,17 @@ name: Close outside pull requests
 # deliberately does NOT close PRs from the repo owner, org members, or collaborators, so
 # the maintainer's own PR-based workflow keeps working.
 #
+# Nor does it close PRs from `tadasant-zimmer-agent[bot]`, the GitHub App that agent
+# sessions author PRs as once they stop acting with the owner's personal token. A bot's
+# author_association is NONE or CONTRIBUTOR, never one of the three above, so without this
+# exemption every agent PR would be closed on arrival. The exemption is that one account
+# and nothing wider — not bots, not Apps — because anyone can install an App of their own
+# and open a PR with it. It is matched on three facts at once: the account type is `Bot`
+# (which no person's account can be), the numeric user id is the App bot's own (ids are
+# never reused, so this is the identity rather than a name), and the login is that App's in
+# either spelling (`…[bot]` as REST and webhooks send it, bare as GraphQL reports it). All
+# three must hold, so a rename fails closed: the PR is closed, nobody else is let in.
+#
 # Runs on `pull_request_target`, which executes in the BASE repo's context with a token
 # that can comment and close — a plain `pull_request` from a fork gets a read-only token
 # and could not. This is safe because the job never checks out or runs any code from the
@@ -29,11 +40,23 @@ jobs:
   close:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Skip PRs from the owner / org members / collaborators — only outside PRs are closed.
+    # Skip PRs from the owner / org members / collaborators, and from the agent App bot
+    # (see the header) — only outside PRs are closed. tools/tests/test_pr_auto_close.py
+    # evaluates this expression against each kind of author; keep it in the grammar that
+    # test understands (`!`, `&&`, `||`, parentheses, `==`, `!=`, literals, payload paths).
+    # Wrapped in ${{ }} because it opens with `!`, which GitHub asks to be wrapped.
     if: >-
+      ${{ !(
+        github.event.pull_request.user.type == 'Bot' &&
+        github.event.pull_request.user.id == 368640181 &&
+        (
+          github.event.pull_request.user.login == 'tadasant-zimmer-agent[bot]' ||
+          github.event.pull_request.user.login == 'tadasant-zimmer-agent'
+        )
+      ) &&
       github.event.pull_request.author_association != 'OWNER' &&
       github.event.pull_request.author_association != 'MEMBER' &&
-      github.event.pull_request.author_association != 'COLLABORATOR'
+      github.event.pull_request.author_association != 'COLLABORATOR' }}
     steps:
       - name: Comment and close
         uses: actions/github-script@v7
