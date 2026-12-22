@@ -95,6 +95,7 @@ select = ["E", "F", "I", "B", "UP", "T20"]  # T20 bans print() — use the logge
 # container and runs it there, and its stdout *is* what the smoke test reports. It reaches
 # no logger, because the container it runs in has none configured.
 "bin/smoke/enrich-browser-probe.py" = ["T201"]
+"bin/smoke/enrich-agent-probe.py" = ["T201"]
 
 [tool.mypy]
 python_version = "3.13"

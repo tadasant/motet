@@ -91,7 +91,7 @@ class TestTheLayoutOneRunGets:
         )
         runner._write_layout(workdir, request)
 
-        document = json.loads((workdir / ".pi" / "mcp.json").read_text())
+        document = json.loads((workdir / "agent" / "mcp-adapter.json").read_text())
         assert set(document["mcpServers"]) == {BROWSER_SERVER_NAME, "cn-1"}
         assert document["directTools"] is True
 
@@ -115,7 +115,7 @@ class TestTheLayoutOneRunGets:
                 ]
             ),
         )
-        document = (workdir / ".pi" / "mcp.json").read_text()
+        document = (workdir / "agent" / "mcp-adapter.json").read_text()
         assert "t0ken-xyz" not in document
         assert document.count("!") >= 1
         assert (workdir / "secrets" / "bearer-cn-1").read_text().strip() == "Bearer t0ken-xyz"
@@ -256,6 +256,17 @@ class TestTheEventStream:
         assert collected.tool_calls == 1
         assert [entry.kind for entry in collected.entries] == ["tool_call", "tool_result"]
         assert collected.entries[1].ok is True
+
+    def test_a_nested_event_is_the_same_call(self) -> None:
+        """Pi 1.x reports the server call inside a tool call separately, with its parent."""
+        collected = _Collected()
+        nested = {"toolCallId": "1/1", "toolName": "mcp__browser__x", "parentToolCallId": "1"}
+        collected.absorb({"type": "tool_execution_start", "toolCallId": "1", "toolName": "a"})
+        collected.absorb({"type": "tool_execution_start", **nested})
+        collected.absorb({"type": "tool_execution_end", **nested})
+        collected.absorb({"type": "tool_execution_end", "toolCallId": "1", "toolName": "a"})
+        assert collected.tool_calls == 1
+        assert [entry.kind for entry in collected.entries] == ["tool_call", "tool_result"]
 
     def test_the_cumulative_cost_is_read_off_usage(self) -> None:
         collected = _Collected()

@@ -655,6 +655,11 @@ print(" ".join(m for m in ("motet_db", "psycopg", "motet_vault", "motet_api", "m
   # the three claims are and why none of them is reachable any other way.
   docker cp bin/smoke/enrich-browser-probe.py "${name}:/tmp/enrich-browser-probe.py" >/dev/null
   docker exec "$name" python /tmp/enrich-browser-probe.py
+
+  # The whole agent, once, against a fake model: see bin/smoke/enrich-agent-probe.py for why
+  # a toolchain bump needs it.
+  docker cp bin/smoke/enrich-agent-probe.py "${name}:/tmp/enrich-agent-probe.py" >/dev/null
+  docker exec "$name" python /tmp/enrich-agent-probe.py
 }
 
 targets=("$@")

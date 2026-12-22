@@ -161,7 +161,6 @@ class PiRunner:
     # --- the files one run needs -----------------------------------------------------
 
     def _write_layout(self, workdir: Path, request: EnrichRequest) -> None:
-        (workdir / ".pi").mkdir()
         (workdir / "agent").mkdir()
         # The MCP bearers live apart from anything the browser server is pointed at — see
         # `_browser_env`. 0700 rather than 0755: same-uid readability is unavoidable (the
@@ -183,8 +182,12 @@ class PiRunner:
                 f'#!/bin/sh\nexec cat "$(dirname "$0")/bearer-{server.name}"\n',
                 mode=0o700,
             )
+        # The adapter's own file in the *user* directory, and both halves matter. A project
+        # file (`.pi/`) is not loaded until somebody approves it. `agent/mcp.json` is loaded,
+        # but by pi's built-in MCP client, which ignores `inheritEnv: false` and hands the
+        # browser server this process's key. `bin/smoke/enrich-agent-probe.py` checks both.
         _write(
-            workdir / ".pi" / "mcp.json",
+            workdir / "agent" / "mcp-adapter.json",
             json.dumps(self._mcp_document(workdir, request), indent=2),
         )
 
@@ -521,6 +524,10 @@ class _Collected:
                 # Cumulative, not per event — so the maximum is the run's cost even if a
                 # later event's accounting arrives partial.
                 self.cost_usd = max(self.cost_usd, float(cost["total"]))
+        if event.get("parentToolCallId"):
+            # Pi reports the server call *inside* a tool call as an event of its own. It is
+            # the same call: counting it would halve the tool-call cap.
+            return
         if kind == "tool_execution_start":
             self.tool_calls += 1
             self.entries.append(
