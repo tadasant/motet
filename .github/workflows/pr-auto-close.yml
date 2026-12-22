@@ -18,6 +18,10 @@ name: Close outside pull requests
 # the type and id checks still apply to it. All three must hold, so a rename fails closed:
 # the PR is closed, nobody else is let in.
 #
+# `dependabot[bot]` is exempt too, matched the same way: `.github/dependabot.yml` asks for
+# its PRs, it only ever pushes to branches of this repository, and Dependabot reads a closed
+# PR as "never propose this version again" — so closing one silently drops the update.
+#
 # Runs on `pull_request_target`, which executes in the BASE repo's context with a token
 # that can comment and close — a plain `pull_request` from a fork gets a read-only token
 # and could not. This is safe because the job never checks out or runs any code from the
@@ -42,8 +46,8 @@ jobs:
   close:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Skip PRs from the owner / org members / collaborators, and from the agent App bot
-    # (see the header) — only outside PRs are closed. tools/tests/test_pr_auto_close.py
+    # Skip PRs from the owner / org members / collaborators, the agent App bot and
+    # Dependabot (see the header) — only outside PRs are closed. tools/tests/test_pr_auto_close.py
     # evaluates this expression against each kind of author; keep it in the grammar that
     # test understands (`!`, `&&`, `||`, parentheses, `==`, `!=`, literals, payload paths).
     # Wrapped in ${{ }} because it opens with `!`, which GitHub asks to be wrapped.
@@ -55,6 +59,11 @@ jobs:
           github.event.pull_request.user.login == 'tadasant-zimmer-agent[bot]' ||
           github.event.pull_request.user.login == 'tadasant-zimmer-agent'
         )
+      ) &&
+      !(
+        github.event.pull_request.user.type == 'Bot' &&
+        github.event.pull_request.user.id == 49699333 &&
+        github.event.pull_request.user.login == 'dependabot[bot]'
       ) &&
       github.event.pull_request.author_association != 'OWNER' &&
       github.event.pull_request.author_association != 'MEMBER' &&

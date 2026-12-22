@@ -1,0 +1,143 @@
+# Which dependencies Dependabot keeps current, and how the PRs are cut.
+#
+# The shape: minor and patch releases arrive as one PR per ecosystem, a major arrives on its
+# own so a bad one is easy to find and revert, and a security fix never waits for the
+# schedule. `cooldown` holds a new release for a week before proposing it, which is long
+# enough for most compromised or yanked releases to be caught; it applies to version updates
+# only, so a security fix is proposed at once.
+#
+# EVERY MANIFEST IS HERE OR IN THIS LIST. Deliberately not covered:
+#   * `ios/Package.swift` and `ios/App/Motet.xcodeproj` — no remote package at all.
+#   * `site/package.json` — no dependencies and no lockfile, which is the brand's rule.
+#   * The `postgres` service image in `ci.yml`, that job's Node version, and
+#     `MOTET_SWIFT_VERSION` — Dependabot does not read them. The first two follow
+#     `docker-compose.yml` and `web/Dockerfile`; move each pair together.
+# Adding a manifest means adding an entry here or a line above
+# (`tools/tests/test_dependabot_config.py` fails otherwise).
+#
+# An `ignore` below uses `update-types`, never a bare name: `update-types` limits version
+# updates alone, so a security fix is still proposed.
+
+version: 2
+
+updates:
+  # Every Python package: one lockfile for the whole workspace.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      python-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      # Released in lockstep and pinned to each other, so they only resolve together. Apart
+      # from the rest because `motet_obs` depends on the SDK's private module paths and its
+      # minors have broken it: 1.46 removed `sdk._logs.LoggingHandler`.
+      opentelemetry:
+        applies-to: version-updates
+        patterns: ["opentelemetry-*"]
+      python-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      web-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      # React and its types refuse to install at mismatched majors.
+      react:
+        applies-to: version-updates
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      web-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # The agent toolchain in the `motet-enrich` image, pinned exactly. No minor-and-patch
+  # group: this is third-party code driving a browser over untrusted pages, so each bump is
+  # its own PR. A `playwright-stealth-mcp-server` bump that moves Playwright also needs the
+  # base image tag in `Dockerfile` moved (`enrich/tests/test_toolchain_pin.py` says so).
+  - package-ecosystem: npm
+    directory: /enrich/harness
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      enrich-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    ignore:
+      # Has to equal the Playwright version `enrich/harness/package-lock.json` resolves, so
+      # it moves with that lockfile and never on its own.
+      - dependency-name: "playwright"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # A new Python line is a migration: `.python-version`, `requires-python`, ruff, mypy
+      # and the `python3.13` paths the enrich stage copies all name 3.13.
+      - dependency-name: "python"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+
+  - package-ecosystem: docker
+    directory: /web
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    ignore:
+      # Moves together with `node-version` in `ci.yml`, and only to an LTS line.
+      - dependency-name: "node"
+        update-types:
+          - version-update:semver-major
+      # nginx's odd minors are mainline and are abandoned at the next one. Only the even,
+      # stable lines are wanted; see the comment in `web/Dockerfile`.
+      - dependency-name: "nginx"
+        versions: ["1.31.x", "1.33.x", "1.35.x", "1.37.x", "1.39.x"]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    ignore:
+      # A new Postgres major cannot read the old one's data directory, and has to match the
+      # deployed database and the `ci.yml` service image.
+      - dependency-name: "postgres"
+        update-types:
+          - version-update:semver-major
+
+  # One PR for the action majors, unlike everywhere else: an action major is usually a Node
+  # runtime bump, and CI on the PR exercises most of them.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]

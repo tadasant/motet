@@ -855,6 +855,10 @@ Belt-and-braces on top: the repo's Actions fork-PR approval policy is set to
 `all_external_contributors`, so a fork workflow needs a maintainer's click before it could
 run even if a guard were dropped.
 
+**(3) has not run since GitHub restricted `pull_request_target` on public repositories by
+default** — every run is a `startup_failure` until an Actions policy allows the trigger. (1)
+and (2) do not depend on it.
+
 **If you add a job to `ci.yml`, it needs the fork guard, a `timeout-minutes`, and an entry
 in `all-checks-pass`.** The default timeout is six hours.
 
@@ -976,6 +980,20 @@ workflow rather than a job gated on `all-checks-pass`, because waiting for main'
 gate nothing the schedule does not bypass, and a job in `ci.yml` would put the token in a
 file pull requests run. Minting the token, and giving the environment its branch policy and
 secret, is invariant 9's human half.
+
+### Dependency updates
+
+`.github/dependabot.yml` covers every manifest in the repo or says why not, and
+`tools/tests/test_dependabot_config.py` fails when a new one is neither. Minor and patch
+releases arrive grouped per ecosystem, a major arrives alone, and a release waits seven days
+before it is proposed; a security fix does not wait. Dependabot alerts and automated security
+fixes are repository settings, both on.
+
+**What merging one ships.** Every push to `main` asks the private repo for a deploy-pin bump
+(`notify-deploy-pin.yml`), so a change to `uv.lock`, `web/`, `enrich/` or a Dockerfile
+deploys when that pin merges, not before. A change under `site/` is built and published by
+Cloudflare Pages on the merge itself. A change under `ios/` or to `testflight.yml` uploads a
+TestFlight build. Nothing here publishes a package.
 
 ---
 
