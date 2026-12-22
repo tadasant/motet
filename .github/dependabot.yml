@@ -63,11 +63,16 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # `openapi-typescript`, which generates the API client, supports TypeScript 5 only.
+      # Remove this when its `typescript` peer range widens.
+      - dependency-name: "typescript"
+        update-types:
+          - version-update:semver-major
 
   # The agent toolchain in the `motet-enrich` image, pinned exactly. No minor-and-patch
   # group: this is third-party code driving a browser over untrusted pages, so each bump is
-  # its own PR. A `playwright-stealth-mcp-server` bump that moves Playwright also needs the
-  # base image tag in `Dockerfile` moved (`enrich/tests/test_toolchain_pin.py` says so).
+  # its own PR. pi and `pi-mcp-adapter` are peers, so a major of one usually needs the other.
   - package-ecosystem: npm
     directory: /enrich/harness
     schedule:
@@ -86,14 +91,11 @@ updates:
       interval: daily
     cooldown:
       default-days: 7
+    # The Playwright image has to equal the Playwright that `enrich/harness/package-lock.json`
+    # resolves, so its PR is red until the lockfile moves too
+    # (`enrich/tests/test_toolchain_pin.py`). It is proposed rather than ignored because a
+    # Docker tag carries no trustworthy date: the PR is the record of when it appeared.
     ignore:
-      # Has to equal the Playwright version `enrich/harness/package-lock.json` resolves, so
-      # it moves with that lockfile and never on its own.
-      - dependency-name: "playwright"
-        update-types:
-          - version-update:semver-major
-          - version-update:semver-minor
-          - version-update:semver-patch
       # A new Python line is a migration: `.python-version`, `requires-python`, ruff, mypy
       # and the `python3.13` paths the enrich stage copies all name 3.13.
       - dependency-name: "python"

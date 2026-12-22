@@ -69,7 +69,6 @@ jobs:
       # GitHub-hosted runners export CI=true already. Kept explicit, because `ios/bin/ci-swift`
       # and `ios/bin/build-app` fail rather than skip when it is set.
       CI: true
-      UV_VERSION: "0.12.3"
       MOTET_SWIFT_VERSION: "6.2"
 
     steps:
@@ -78,6 +77,14 @@ jobs:
       - name: Resolve dynamic service ports
         run: |
           echo "DATABASE_URL=postgresql://postgres:postgres@localhost:${{ job.services.postgres.ports[5432] }}/motet_test" >> "$GITHUB_ENV"
+
+      - name: Read the uv version
+        # From the Dockerfile's image tag, so a container build and this run resolve the
+        # lockfile with the same uv, and Dependabot has one line to bump rather than two.
+        run: |
+          version=$(sed -nE 's|^COPY --from=ghcr\.io/astral-sh/uv:([0-9]+\.[0-9]+\.[0-9]+) .*|\1|p' Dockerfile)
+          test -n "$version"
+          echo "UV_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Install uv
         # uv manages its own CPython (`requires-python` in the workspace), so there is no

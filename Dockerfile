@@ -29,8 +29,8 @@
 FROM python:3.13-slim-bookworm AS build
 
 # uv as a binary copied out of its own published image, rather than curl-piped into a
-# shell. The tag is pinned to the same version bin/ci installs, so a container build and
-# a CI run resolve the lockfile with identical machinery.
+# shell. `ci.yml` reads its uv version from this line, so a container build and a CI run
+# resolve the lockfile with identical machinery.
 COPY --from=ghcr.io/astral-sh/uv:0.12.3 /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
