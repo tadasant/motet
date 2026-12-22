@@ -8,6 +8,7 @@ directory with no manifest is a failure too.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -85,6 +86,14 @@ def test_the_exclusions_are_still_true() -> None:
     assert "ependencies" not in (ROOT / "site" / "package.json").read_text().replace(
         "no dependencies", ""
     )
+
+
+def test_every_image_is_named_where_dependabot_looks() -> None:
+    """Dependabot reads ``FROM`` lines only, so an image named in ``COPY --from`` is unseen."""
+    for path, (ecosystem, _) in _manifests().items():
+        if ecosystem == "docker":
+            unseen = re.findall(r"^COPY\s.*--from=(\S*[/:]\S*)", (ROOT / path).read_text(), re.M)
+            assert not unseen, f"{path}: give {unseen} a FROM stage of its own"
 
 
 def test_every_ecosystem_waits_a_week_and_never_ignores_a_security_fix() -> None:

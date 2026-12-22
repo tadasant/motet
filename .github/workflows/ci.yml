@@ -82,7 +82,7 @@ jobs:
         # From the Dockerfile's image tag, so a container build and this run resolve the
         # lockfile with the same uv, and Dependabot has one line to bump rather than two.
         run: |
-          version=$(sed -nE 's|^COPY --from=ghcr\.io/astral-sh/uv:([0-9]+\.[0-9]+\.[0-9]+) .*|\1|p' Dockerfile)
+          version=$(sed -nE 's|^FROM ghcr\.io/astral-sh/uv:([0-9]+\.[0-9]+\.[0-9]+) .*|\1|p' Dockerfile)
           test -n "$version"
           echo "UV_VERSION=$version" >> "$GITHUB_ENV"
 

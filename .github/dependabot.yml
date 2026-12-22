@@ -1,7 +1,8 @@
 # Which dependencies Dependabot keeps current, and how the PRs are cut.
 #
 # The shape: minor and patch releases arrive as one PR per ecosystem, a major arrives on its
-# own so a bad one is easy to find and revert, and a security fix never waits for the
+# own so a bad one is easy to find and revert (packages that only work at matching versions
+# move together, and so do GitHub Actions), and a security fix never waits for the
 # schedule. `cooldown` holds a new release for a week before proposing it, which is long
 # enough for most compromised or yanked releases to be caught; it applies to version updates
 # only, so a security fix is proposed at once.
@@ -39,9 +40,12 @@ updates:
       opentelemetry:
         applies-to: version-updates
         patterns: ["opentelemetry-*"]
+      # The excluded four are `0.x` packages that break things in a minor, so each one is
+      # proposed alone, as a major would be.
       python-minor-patch:
         applies-to: version-updates
         patterns: ["*"]
+        exclude-patterns: ["fastapi", "httpx", "ruff", "uvicorn"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
@@ -117,7 +121,7 @@ updates:
       # nginx's odd minors are mainline and are abandoned at the next one. Only the even,
       # stable lines are wanted; see the comment in `web/Dockerfile`.
       - dependency-name: "nginx"
-        versions: ["1.31.x", "1.33.x", "1.35.x", "1.37.x", "1.39.x"]
+        versions: ["~> 1.31.0", "~> 1.33.0", "~> 1.35.0", "~> 1.37.0", "~> 1.39.0"]
 
   - package-ecosystem: docker-compose
     directory: /

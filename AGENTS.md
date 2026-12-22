@@ -985,8 +985,9 @@ secret, is invariant 9's human half.
 
 `.github/dependabot.yml` covers every manifest in the repo or says why not, and
 `tools/tests/test_dependabot_config.py` fails when a new one is neither. Minor and patch
-releases arrive grouped per ecosystem, a major arrives alone, and a release waits seven days
-before it is proposed; a security fix does not wait. Dependabot alerts and automated security
+releases arrive grouped per ecosystem and a major arrives alone, except where packages only
+work at matching versions (React, OpenTelemetry) and for GitHub Actions, which move together.
+A release waits seven days before it is proposed; a security fix does not wait. Dependabot alerts and automated security
 fixes are repository settings, both on.
 
 **What merging one ships.** Every push to `main` asks the private repo for a deploy-pin bump
