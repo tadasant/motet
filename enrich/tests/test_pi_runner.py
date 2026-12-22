@@ -268,15 +268,26 @@ class TestTheEventStream:
         assert collected.tool_calls == 1
         assert [entry.kind for entry in collected.entries] == ["tool_call", "tool_result"]
 
-    def test_the_cumulative_cost_is_read_off_usage(self) -> None:
+    def test_the_cost_is_summed_across_responses(self) -> None:
+        """Pi's usage restarts with each response. Taking the largest one recorded a
+        twenty-turn run at the price of its dearest turn, and no cap ever fired."""
         collected = _Collected()
-        for total in (0.01, 0.04, 0.04):
-            parsed = _parse_line(
-                json.dumps({"type": "message_update", "usage": {"cost": {"total": total}}})
-            )
-            assert parsed is not None
-            collected.absorb(parsed)
+
+        def update(total: float) -> None:
+            collected.absorb({"type": "message_update", "usage": {"cost": {"total": total}}})
+
+        def end(total: float) -> None:
+            usage = {"cost": {"total": total}}
+            message = {"role": "assistant", "content": [], "usage": usage}
+            collected.absorb({"type": "message_end", "message": message})
+
+        update(0.01)
+        update(0.04)
+        end(0.04)
         assert collected.cost_usd == pytest.approx(0.04)
+        end(0.03)  # a provider that reports usage only at the end
+        update(0.02)  # and a response still streaming counts towards the cap
+        assert collected.cost_usd == pytest.approx(0.09)
 
     def test_the_final_assistant_message_is_the_answer(self) -> None:
         collected = _Collected()

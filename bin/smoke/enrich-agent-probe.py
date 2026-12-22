@@ -16,6 +16,7 @@ evaluates the model's JavaScript. The claims:
 2. The browser server's environment holds no key, no service token and no bearer.
 3. The owner's server receives its bearer.
 4. One tool call counts as one, which is what the tool-call cap is measured in.
+5. The cost is every response's added up, which is what the dollar caps are measured in.
 """
 
 from __future__ import annotations
@@ -30,10 +31,13 @@ from typing import Any
 from motet_enrich import pi
 from motet_enrich.config import load_settings
 from motet_enrich.contract import EnrichRequest, McpServer, RunCaps, SiteCredential
+from motet_inference.llm import KNOWN_MODELS
 
 KEY = "sk-or-smoke-canary"
 SERVICE_TOKEN = "service-token-smoke-canary"  # noqa: S105 — a literal, not a secret
 BEARER = "mcp-bearer-smoke-canary"  # noqa: S105 — likewise
+TOKENS = 1_000
+USAGE = {"prompt_tokens": TOKENS, "completion_tokens": TOKENS, "total_tokens": 2 * TOKENS}
 JAVASCRIPT = "return JSON.stringify(process.env)"
 
 model_requests: list[dict[str, Any]] = []
@@ -120,6 +124,7 @@ class Handler(BaseHTTPRequestHandler):
         for chunk in (
             {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+            {"choices": [], "usage": USAGE},
         ):
             self.wfile.write(b"data: " + json.dumps(base | chunk).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
@@ -165,6 +170,11 @@ def main() -> int:
         problems.append("the owner's MCP server did not receive its bearer on every request")
     if result.tool_calls != 2:
         problems.append(f"two tool calls were counted as {result.tool_calls}")
+    spec = KNOWN_MODELS[settings.model]
+    per_response = TOKENS * (spec.input_usd_per_mtok + spec.output_usd_per_mtok) / 1_000_000
+    expected = len(model_requests) * per_response
+    if abs(result.cost_usd - expected) > 1e-6:
+        problems.append(f"{len(model_requests)} responses cost {expected}, not {result.cost_usd}")
     for problem in problems:
         print(f"smoke: {problem}", file=sys.stderr)
     if not problems:

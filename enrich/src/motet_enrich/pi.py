@@ -23,7 +23,7 @@ holds reaches ``pi`` and orphans a Chromium holding half a gigabyte — the same
 
 **The caps are enforced here, from the event stream, not by asking Pi to enforce them.**
 Pi has no "stop after N tool calls" and no dollar budget; what it has is a JSON line per
-event carrying the cumulative usage, including cost. So this reads the stream as it
+event carrying that response's usage, including cost. So this adds the stream up as it
 arrives and kills the group the moment a cap is passed. A cap is a *recorded skip* — the
 answer comes back as ``capped`` with whatever the run had got to, including the cookies.
 
@@ -503,7 +503,10 @@ class _Collected:
 
     def __init__(self) -> None:
         self.tool_calls = 0
-        self.cost_usd = 0.0
+        # Pi's usage is cumulative within one assistant response and starts again with the
+        # next, so a run's cost is the finished responses plus the one still streaming.
+        self._settled_usd = 0.0
+        self._streaming_usd = 0.0
         self.final_text: str | None = None
         self.stop_reason: str | None = None
         self.stderr: str = ""
@@ -511,19 +514,26 @@ class _Collected:
         self.entries: list[TranscriptEntry] = []
         self._seq = 0
 
+    @property
+    def cost_usd(self) -> float:
+        return self._settled_usd + self._streaming_usd
+
     def _next(self) -> int:
         self._seq += 1
         return self._seq
 
     def absorb(self, event: Mapping[str, Any]) -> None:
         kind = event.get("type")
-        usage = event.get("usage")
-        if isinstance(usage, Mapping):
-            cost = usage.get("cost")
-            if isinstance(cost, Mapping) and isinstance(cost.get("total"), int | float):
-                # Cumulative, not per event — so the maximum is the run's cost even if a
-                # later event's accounting arrives partial.
-                self.cost_usd = max(self.cost_usd, float(cost["total"]))
+        # `max`, so an update whose accounting arrives partial cannot lower the figure.
+        self._streaming_usd = max(self._streaming_usd, _cost(event.get("usage")))
+        message = event.get("message")
+        if (
+            kind == "message_end"
+            and isinstance(message, Mapping)
+            and message.get("role") == "assistant"
+        ):
+            self._settled_usd += max(self._streaming_usd, _cost(message.get("usage")))
+            self._streaming_usd = 0.0
         if event.get("parentToolCallId"):
             # Pi reports the server call *inside* a tool call as an event of its own. It is
             # the same call: counting it would halve the tool-call cap.
@@ -604,6 +614,13 @@ def _parse_line(line: str) -> Mapping[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def _cost(usage: Any) -> float:
+    """The dollar total of one usage block, or zero when it carries none."""
+    cost = usage.get("cost") if isinstance(usage, Mapping) else None
+    total = cost.get("total") if isinstance(cost, Mapping) else None
+    return float(total) if isinstance(total, int | float) else 0.0
 
 
 def _assistant_text(message: Any) -> str | None:
