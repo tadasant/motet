@@ -91,7 +91,7 @@ class TestTheLayoutOneRunGets:
         )
         runner._write_layout(workdir, request)
 
-        document = json.loads((workdir / ".pi" / "mcp.json").read_text())
+        document = json.loads((workdir / "agent" / "mcp-adapter.json").read_text())
         assert set(document["mcpServers"]) == {BROWSER_SERVER_NAME, "cn-1"}
         assert document["directTools"] is True
 
@@ -115,7 +115,7 @@ class TestTheLayoutOneRunGets:
                 ]
             ),
         )
-        document = (workdir / ".pi" / "mcp.json").read_text()
+        document = (workdir / "agent" / "mcp-adapter.json").read_text()
         assert "t0ken-xyz" not in document
         assert document.count("!") >= 1
         assert (workdir / "secrets" / "bearer-cn-1").read_text().strip() == "Bearer t0ken-xyz"
@@ -257,15 +257,37 @@ class TestTheEventStream:
         assert [entry.kind for entry in collected.entries] == ["tool_call", "tool_result"]
         assert collected.entries[1].ok is True
 
-    def test_the_cumulative_cost_is_read_off_usage(self) -> None:
+    def test_a_nested_event_is_the_same_call(self) -> None:
+        """Pi 1.x reports the server call inside a tool call separately, with its parent."""
         collected = _Collected()
-        for total in (0.01, 0.04, 0.04):
-            parsed = _parse_line(
-                json.dumps({"type": "message_update", "usage": {"cost": {"total": total}}})
-            )
-            assert parsed is not None
-            collected.absorb(parsed)
+        nested = {"toolCallId": "1/1", "toolName": "mcp__browser__x", "parentToolCallId": "1"}
+        collected.absorb({"type": "tool_execution_start", "toolCallId": "1", "toolName": "a"})
+        collected.absorb({"type": "tool_execution_start", **nested})
+        collected.absorb({"type": "tool_execution_end", **nested})
+        collected.absorb({"type": "tool_execution_end", "toolCallId": "1", "toolName": "a"})
+        assert collected.tool_calls == 1
+        assert [entry.kind for entry in collected.entries] == ["tool_call", "tool_result"]
+
+    def test_the_cost_is_summed_across_responses(self) -> None:
+        """Pi's usage restarts with each response. Taking the largest one recorded a
+        twenty-turn run at the price of its dearest turn, and no cap ever fired."""
+        collected = _Collected()
+
+        def update(total: float) -> None:
+            collected.absorb({"type": "message_update", "usage": {"cost": {"total": total}}})
+
+        def end(total: float) -> None:
+            usage = {"cost": {"total": total}}
+            message = {"role": "assistant", "content": [], "usage": usage}
+            collected.absorb({"type": "message_end", "message": message})
+
+        update(0.01)
+        update(0.04)
+        end(0.04)
         assert collected.cost_usd == pytest.approx(0.04)
+        end(0.03)  # a provider that reports usage only at the end
+        update(0.02)  # and a response still streaming counts towards the cap
+        assert collected.cost_usd == pytest.approx(0.09)
 
     def test_the_final_assistant_message_is_the_answer(self) -> None:
         collected = _Collected()
