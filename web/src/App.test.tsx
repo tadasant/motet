@@ -376,7 +376,8 @@ describe('App', () => {
     })
     render(<App />)
 
-    const link = await screen.findByRole('link', { name: 'Backlog 3' })
+    // `\s?`: the space comes from the stylesheet's `display: flex`, which jsdom never loads.
+    const link = await screen.findByRole('link', { name: /^Backlog\s?3$/ })
     // Loud, because one of the three is never coming back.
     expect(link.querySelector('.tab-count.failed')).not.toBeNull()
   })
@@ -389,7 +390,7 @@ describe('App', () => {
     // Still on Paste in: nothing on this screen says a mailbox has pulled anything in, so
     // the badge is the only thing that tells somebody to go and pick.
     await screen.findByRole('heading', { name: 'Paste in', level: 1 })
-    expect(await screen.findByRole('link', { name: 'Backlog 1' })).toBeDefined()
+    expect(await screen.findByRole('link', { name: /^Backlog\s?1$/ })).toBeDefined()
   })
 
   it('does not count an item a worker is still carrying', async () => {
@@ -856,7 +857,8 @@ describe('the app shell', () => {
     expect(menu.getAttribute('aria-expanded')).toBe('true')
     window.history.back()
     await screen.findByRole('heading', { name: 'Backlog', level: 1 })
-    expect(menu.getAttribute('aria-expanded')).toBe('false')
+    // An effect closes it, so it can land just after the heading does.
+    await waitFor(() => expect(menu.getAttribute('aria-expanded')).toBe('false'))
   })
 
   it('closes the account menu on Escape and puts focus back on its button', async () => {
