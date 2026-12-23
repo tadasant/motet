@@ -28,6 +28,8 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-a
 
 BOT_LOGIN = "tadasant-zimmer-agent[bot]"
 BOT_ID = 368640181
+DEPENDABOT_LOGIN = "dependabot[bot]"
+DEPENDABOT_ID = 49699333
 
 _TOKEN = re.compile(
     r"\s*(?:(?P<op>&&|\|\||==|!=|!|\(|\))|'(?P<str>(?:[^']|'')*)'|(?P<int>\d+)"
@@ -177,6 +179,13 @@ def test_the_agent_app_bot_is_not_closed(login: str, association: str) -> None:
 
 
 @pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"])
+def test_dependabot_is_not_closed(association: str) -> None:
+    assert not closes(
+        login=DEPENDABOT_LOGIN, user_type="Bot", user_id=DEPENDABOT_ID, association=association
+    )
+
+
+@pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"])
 def test_an_outside_user_is_closed(association: str) -> None:
     assert closes(login="octocat", user_type="User", user_id=583231, association=association)
 
@@ -194,6 +203,11 @@ def test_an_outside_user_is_closed(association: str) -> None:
         ("some-other-app[bot]", "Bot", BOT_ID),
         # The bot's login and id on a non-Bot account type.
         (BOT_LOGIN, "User", BOT_ID),
+        # The same three for Dependabot, plus one bot's login on the other's id.
+        (DEPENDABOT_LOGIN, "Bot", 12345),
+        ("some-other-app[bot]", "Bot", DEPENDABOT_ID),
+        (DEPENDABOT_LOGIN, "User", DEPENDABOT_ID),
+        (DEPENDABOT_LOGIN, "Bot", BOT_ID),
     ],
 )
 def test_look_alikes_and_other_bots_are_still_closed(
