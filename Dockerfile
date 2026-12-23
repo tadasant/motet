@@ -30,7 +30,7 @@
 # shell. A stage of its own because Dependabot reads `FROM` lines and not `COPY --from`.
 # `ci.yml` reads its uv version from this line, so a container build and a CI run resolve
 # the lockfile with identical machinery.
-FROM ghcr.io/astral-sh/uv:0.12.3 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:3.13-slim-bookworm AS build
 
