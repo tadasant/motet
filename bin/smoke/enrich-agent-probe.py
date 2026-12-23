@@ -176,9 +176,9 @@ def main() -> int:
     if abs(result.cost_usd - expected) > 1e-6:
         problems.append(f"{len(model_requests)} responses cost {expected}, not {result.cost_usd}")
     for problem in problems:
-        print(f"smoke: {problem}", file=sys.stderr)
+        print(f"smoke: {problem}", file=sys.stderr)  # noqa: T201
     if not problems:
-        print("    the agent reached both servers, and the browser process holds no credential")
+        print("    the agent reached both servers, and the browser process holds no credential")  # noqa: T201
     return 1 if problems else 0
 
 
