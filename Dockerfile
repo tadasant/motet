@@ -247,7 +247,7 @@ ENTRYPOINT ["python", "-m", "motet_workers.runner"]
 # because the browser build and the driver have to match: a mismatch is `Executable doesn't
 # exist at /ms-playwright/...` on the first fetch and nowhere earlier.
 # `enrich/tests/test_toolchain_pin.py` reads both files and fails when they drift.
-FROM mcr.microsoft.com/playwright:v1.63.0-noble AS enrich-toolchain
+FROM mcr.microsoft.com/playwright:v1.66.1-noble AS enrich-toolchain
 
 WORKDIR /opt/motet-enrich
 
@@ -269,7 +269,7 @@ COPY enrich/harness/browser-mcp.mjs harness/browser-mcp.mjs
 #
 # **This image deliberately carries no database driver** — see `enrich-build` — so there is
 # nothing in it that could be handed a credential even if one were mounted.
-FROM mcr.microsoft.com/playwright:v1.63.0-noble AS enrich
+FROM mcr.microsoft.com/playwright:v1.66.1-noble AS enrich
 
 # The interpreter the venv was built against, byte-for-byte. Copying the venv without it
 # leaves every shebang pointing at a Python that is not there.
