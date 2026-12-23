@@ -115,9 +115,13 @@ def test_the_ingest_token_is_composed_into_a_bearer_header(
 
     The `==` padding is the point: a split on every `=` would truncate the credential into
     one that 401s, which reads as an obs fault rather than as a parsing bug here.
+
+    The name is folded because header names are case-insensitive and the exporter picks the
+    spelling: `Authorization` through 1.44, `authorization` from 1.45.
     """
     authorization = [
-        headers.get("Authorization") for headers in otlp_collector.headers("/v1/traces")
+        {name.lower(): value for name, value in headers.items()}.get("authorization")
+        for headers in otlp_collector.headers("/v1/traces")
     ]
     assert authorization == [f"Bearer {TOKEN}"]
 
