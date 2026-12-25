@@ -653,6 +653,28 @@ def _execute(
             jobs.complete(conn, job.id)
         return "already_applied"
 
+    if jobs.past_ceiling(job):
+        # Every allowed attempt has been spent and the last one never reported back: its
+        # worker died, or wedged past the longest lease it may hold. `jobs.fail` applies the
+        # ceiling to an attempt that raises and cannot apply it to one that takes the
+        # process with it; without this, a job that kills its worker was reclaimed on every
+        # lease expiry for ever, billing its model or speech calls again each time. Below
+        # the fence above on purpose: work that already landed is completed, however many
+        # claims it took.
+        message = "gave up: the worker running the last attempt stopped without reporting back"
+        with conn.transaction():
+            # Domain row first, then the job row — see `jobs.mark_work_committed`.
+            _record_failure(conn, job, recorders, message)
+            if not jobs.give_up(conn, job, message):
+                # A wedged worker finished between this claim and here, so the recorder has
+                # just written "failed" over work that landed. Undo it.
+                raise psycopg.Rollback()
+            logger.error("job %d on %s %s", job.id, job.queue.value, message)
+            return "failed"
+        with conn.transaction():
+            jobs.complete(conn, job.id)
+        return "already_applied"
+
     context = Context(
         conn=conn,
         stages=stages,
