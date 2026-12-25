@@ -653,6 +653,24 @@ def _execute(
             jobs.complete(conn, job.id)
         return "already_applied"
 
+    if jobs.past_ceiling(job):
+        # Every allowed attempt has been spent and the last one never reported back, so the
+        # worker running it died. `jobs.fail` applies the ceiling to an attempt that raises
+        # and cannot apply it to one that takes the process with it; without this, a job
+        # that kills its worker was reclaimed on every lease expiry for ever, billing its
+        # model or speech calls again each time. Below the fence above on purpose: work
+        # that already landed is completed, however many claims it took.
+        message = (
+            f"gave up after {job.attempts - 1} attempts: the worker running the last one "
+            "stopped without reporting an outcome"
+        )
+        logger.error("job %d on %s %s", job.id, job.queue.value, message)
+        with conn.transaction():
+            # Domain row first, then the job row — see `jobs.mark_work_committed`.
+            _record_failure(conn, job, recorders, message)
+            jobs.fail(conn, job, message, max_attempts=0)
+        return "failed_permanently"
+
     context = Context(
         conn=conn,
         stages=stages,

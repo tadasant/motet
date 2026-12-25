@@ -294,9 +294,10 @@ CLAIM_SQL = f"""
           AND (
             (j.state = 'ready' AND j.run_at <= now())
             -- Lease reclaim. A worker that died mid-job left this row `running`
-            -- and nothing else would ever pick it up. `attempts` was already
-            -- incremented when it was first claimed, so the retry ceiling still
-            -- bounds a job that kills every worker that touches it.
+            -- and nothing else would ever pick it up. `attempts` is incremented by
+            -- every claim, this one included, and `_execute` gives up on a claim past
+            -- the ceiling (`past_ceiling`), which is what bounds a job that kills every
+            -- worker that touches it.
             OR (j.state = 'running' AND j.locked_at < now() - make_interval(secs => %s))
           )
           -- Invariant 6's serialization, read a step earlier: do not offer a row whose
@@ -377,7 +378,10 @@ def claim(conn: psycopg.Connection[Any], queue: Queue) -> Job | None:
 
     Commit before running the job. ``attempts`` is incremented on claim rather than on
     failure so a job that kills its worker outright still counts toward the retry ceiling
-    — otherwise a poison job retries forever.
+    — otherwise a poison job retries forever. Counting is only half of that: such a job
+    never reaches :func:`fail`, so the ceiling is applied to the *next* claim of it, by
+    :func:`past_ceiling`. The row is still handed out here rather than skipped, because
+    skipping it would strand it in ``running`` with nothing to say it had failed.
 
     A ``running`` row whose lease has expired is claimable again. That is the only thing
     standing between a worker killed mid-job and a job nobody ever runs: the process that
@@ -551,6 +555,17 @@ def will_retry(job: Job, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> bool:
     the ceiling has one definition rather than two that can drift apart.
     """
     return job.attempts < max_attempts
+
+
+def past_ceiling(job: Job, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> bool:
+    """Whether this claim is one more than the job was ever allowed.
+
+    Only a job whose last allowed attempt ended without an outcome gets here. An attempt
+    that *raises* on the last try is settled by :func:`fail` and never claimed again, so
+    this is a worker that died mid-job — out of memory, a task timeout, a SIGKILL — and
+    whose row the stale-lease arm of :data:`CLAIM_SQL` handed to somebody else.
+    """
+    return job.attempts > max_attempts
 
 
 def fail(

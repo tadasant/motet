@@ -1356,6 +1356,96 @@ class TestAStaleJobDoesNotReplayWorkThatAlreadyLanded:
         assert self._job_row(db, Queue.INTEGRATE)["state"] == "done"
 
 
+class TestAJobThatKillsItsWorkerIsBounded:
+    """The retry ceiling has to hold for an attempt that never reports back.
+
+    `jobs.fail` applies it, and a worker that is OOM-killed or runs into its task timeout
+    never calls `jobs.fail` — so the row was reclaimed on every lease expiry for ever, each
+    time running the stage and paying for it again, while the episode said `rendering`.
+    """
+
+    class DyingSynthesizer:
+        """Bills for a segment, then takes the process with it."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def synthesize(self, text: str) -> Audio:
+            self.calls += 1
+            raise SystemExit("killed")
+
+    def _tts_job(self, conn: psycopg.Connection[Any]) -> Mapping[str, Any]:
+        row = conn.execute(
+            "SELECT state, attempts, last_error FROM jobs WHERE queue = 'tts'"
+        ).fetchone()
+        assert row is not None
+        return dict(row)
+
+    def _die_and_expire(self, db: psycopg.Connection[Any], url: str, stages: Stages) -> None:
+        with contextlib.suppress(SystemExit):
+            drain(Queue.TTS, url, stages=stages)
+        db.execute(
+            "UPDATE jobs SET locked_at = now() - make_interval(secs => %s) "
+            "WHERE queue = 'tts' AND state = 'running'",
+            (jobs.STALE_LEASE_SECONDS + 60,),
+        )
+        db.commit()
+
+    def _rendering_episode(self, db: psycopg.Connection[Any], url: str) -> str:
+        paste(db, MORNING)
+        drain(Queue.INTEGRATE, url)
+        episode_id = enqueue_episode(db, user_id=USER, title="E", max_duration_ms=600_000)
+        db.commit()
+        drain(Queue.ASSEMBLE, url)
+        drain(Queue.SCRIPT, url)
+        return episode_id
+
+    def test_it_gets_every_allowed_attempt_and_then_fails(
+        self, db: psycopg.Connection[Any], _migrated: str, object_store: LocalObjectStore
+    ) -> None:
+        episode_id = self._rendering_episode(db, _migrated)
+        synthesizer = self.DyingSynthesizer()
+        dying = replace(fake_stages(), speech_synthesizer=synthesizer)
+
+        for _ in range(jobs.DEFAULT_MAX_ATTEMPTS):
+            self._die_and_expire(db, _migrated, dying)
+        assert synthesizer.calls == jobs.DEFAULT_MAX_ATTEMPTS
+        assert self._tts_job(db)["state"] == "running", "every attempt it was allowed"
+
+        for _ in range(3):
+            self._die_and_expire(db, _migrated, dying)
+
+        assert synthesizer.calls == jobs.DEFAULT_MAX_ATTEMPTS, "and not one more"
+        row = self._tts_job(db)
+        assert row["state"] == "failed"
+        assert "without reporting an outcome" in row["last_error"]
+        episode = repo.get_episode(db, episode_id)
+        assert episode is not None
+        assert episode.state is EpisodeState.FAILED
+        assert episode.last_error is not None
+        assert "without reporting an outcome" in episode.last_error
+
+    def test_work_that_landed_on_the_last_attempt_is_still_completed(
+        self, db: psycopg.Connection[Any], _migrated: str, object_store: LocalObjectStore
+    ) -> None:
+        """The fence wins: a finished render must not be reported as one that gave up."""
+        episode_id = self._rendering_episode(db, _migrated)
+        drain(Queue.TTS, _migrated)
+        db.execute(
+            "UPDATE jobs SET state = 'running', attempts = %s, "
+            "locked_at = now() - make_interval(secs => %s) WHERE queue = 'tts'",
+            (jobs.DEFAULT_MAX_ATTEMPTS, jobs.STALE_LEASE_SECONDS + 60),
+        )
+        db.commit()
+
+        drain(Queue.TTS, _migrated)
+
+        assert self._tts_job(db)["state"] == "done"
+        episode = repo.get_episode(db, episode_id)
+        assert episode is not None
+        assert episode.state is EpisodeState.READY
+
+
 class TestReadState:
     def test_read_state_is_one_fact_reachable_two_ways(
         self, db: psycopg.Connection[Any], _migrated: str
