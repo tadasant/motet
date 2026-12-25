@@ -112,7 +112,11 @@ _HIDDEN_STYLE_RE: Final = re.compile(
 #: and any descendant that sets a size of its own is visible again. MJML — the generator
 #: behind a large share of newsletters — puts ``font-size:0px`` on *every* wrapper cell, to
 #: close the gaps between inline-block columns, and the real size on the block inside it.
-_FONT_SIZE_RE: Final = re.compile(r"(?:^|;)\s*font-size\s*:\s*([^;]+)", re.IGNORECASE)
+#: The ``font`` shorthand counts too: its size is the one length outside the ``/line-height``.
+_FONT_SIZE_RE: Final = re.compile(
+    r"(?:^|;)\s*(?:font-size\s*:\s*([^;\s][^;]*)|font\s*:\s*(?:[a-z][\w-]*\s+|\d00\s+)*([\d.][^\s/;]*))",
+    re.IGNORECASE,
+)
 
 #: A length of nothing, in any unit: ``0``, ``0px``, ``0.0em`` — and not ``0.95em``.
 _ZERO_LENGTH_RE: Final = re.compile(r"0*\.?0+\.?(?![\d.])")
@@ -148,11 +152,15 @@ _VOID_TAGS: Final = frozenset(
 #: constantly, and an open element that never closed would keep its visibility for the rest
 #: of the message.
 _IMPLIED_END: Final[dict[str, tuple[frozenset[str], frozenset[str]]]] = {
-    "p": (frozenset({"p"}), frozenset({"div", "table", "td", "th", "li", "blockquote"})),
     "li": (frozenset({"li"}), frozenset({"ul", "ol", "table"})),
+    "dt": (frozenset({"dt", "dd"}), frozenset({"dl", "table"})),
+    "dd": (frozenset({"dt", "dd"}), frozenset({"dl", "table"})),
     "td": (frozenset({"td", "th"}), frozenset({"table", "tr"})),
     "th": (frozenset({"td", "th"}), frozenset({"table", "tr"})),
     "tr": (frozenset({"tr"}), frozenset({"table"})),
+    "tbody": (frozenset({"thead", "tbody", "tfoot"}), frozenset({"table"})),
+    "thead": (frozenset({"thead", "tbody", "tfoot"}), frozenset({"table"})),
+    "tfoot": (frozenset({"thead", "tbody", "tfoot"}), frozenset({"table"})),
 }
 
 #: Where the newsletter stops and the machinery starts. Matched against a whole stripped
@@ -238,6 +246,13 @@ _DIVIDER_RE: Final = re.compile(r"^\s*[-=_*~•·—–\s]{2,}\s*$")
 _TABLE_TAGS: Final = frozenset({"table", "tbody", "td", "tfoot", "th", "thead", "tr"})
 _TABLE_SCOPE: Final = frozenset({"table"})
 _CELL_SCOPE: Final = frozenset({"table", "td", "th"})
+
+#: Every block closes an open ``<p>``, which is the commonest omitted end tag there is.
+_CLOSES_P: Final = (_BLOCK_TAGS | {"center"}) - (_TABLE_TAGS - {"table"}) - {"br"}
+
+#: How deep the parser tracks nesting. Browsers stop near this depth too, and without a
+#: bound a message made of unclosed tags costs time quadratic in its length.
+_MAX_OPEN: Final = 512
 
 
 class ExtractionError(ValueError):
@@ -501,11 +516,6 @@ class _TextExtractor(HTMLParser):
         """Inside something nobody can see, images and links included."""
         return bool(self._open) and self._open[-1].hidden
 
-    @property
-    def _unreadable(self) -> bool:
-        """Text here is not on the screen: hidden outright, or set at no size at all."""
-        return bool(self._open) and (self._open[-1].hidden or self._open[-1].zero_size)
-
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _DROPPED_TAGS:
             self._suppress_depth += 1
@@ -528,7 +538,7 @@ class _TextExtractor(HTMLParser):
                 for name, value in attrs
                 if name.lower() == "href" and value and _WEB_URL_RE.match(value.strip())
             )
-        if tag not in _VOID_TAGS:
+        if tag not in _VOID_TAGS and len(self._open) < _MAX_OPEN:
             # A void element is never opened: it has no content to hide and no end tag to
             # close it, so a hidden tracking pixel would hide the rest of the message.
             self._open.append(
@@ -536,7 +546,7 @@ class _TextExtractor(HTMLParser):
                     tag=tag,
                     hidden=self._hidden or _is_hidden(attrs),
                     zero_size=_zero_size(
-                        attrs, inherited=bool(self._open) and self._open[-1].zero_size
+                        tag, attrs, inherited=bool(self._open) and self._open[-1].zero_size
                     ),
                 )
             )
@@ -550,31 +560,38 @@ class _TextExtractor(HTMLParser):
         if self._suppress_depth:
             return
         was_hidden = self._hidden
-        # Closes everything still open inside it, which is what a browser does with
-        # `<div><span></div>`. An end tag matching nothing open in this cell is ignored: a
-        # stray `</div>` in a nested table must not close the layout around it.
-        scope = _TABLE_SCOPE if tag in _TABLE_TAGS else _CELL_SCOPE
-        for index in range(len(self._open) - 1, -1, -1):
-            if self._open[index].tag == tag:
-                del self._open[index:]
-                break
-            if self._open[index].tag in scope:
-                break
-        if tag in _BLOCK_TAGS and not was_hidden:
+        # Scoped, because a stray `</div>` in a nested table must not close the layout
+        # around it.
+        self._close(frozenset({tag}), _TABLE_SCOPE if tag in _TABLE_TAGS else _CELL_SCOPE)
+        if tag in _BLOCK_TAGS and not (was_hidden and self._hidden):
             self._chunks.append("\n")
 
     def handle_data(self, data: str) -> None:
-        if self._suppress_depth or self._unreadable:
+        if self._suppress_depth or self._hidden:
+            return
+        if self._open and self._open[-1].zero_size:
+            # Nobody sees the text, but the space between two sized elements still separates
+            # their words; dropped, `Hello` and `world` would run together.
+            if any(ch.isspace() for ch in data):
+                self._chunks.append(" ")
             return
         self._chunks.append(data)
 
     def _close_implied(self, tag: str) -> None:
         """Close what an opening ``tag`` ends without an end tag of its own."""
-        closes, scope = _IMPLIED_END.get(tag, (frozenset[str](), frozenset[str]()))
-        if not closes:
-            return
+        if tag in _CLOSES_P:
+            self._close(frozenset({"p"}), _CELL_SCOPE)
+        if tag in _IMPLIED_END:
+            self._close(*_IMPLIED_END[tag])
+
+    def _close(self, tags: frozenset[str], scope: frozenset[str]) -> None:
+        """Close the nearest open element in ``tags``, and everything still open inside it.
+
+        Closing what is inside is what a browser does with `<div><span></div>`. The search
+        stops at ``scope``, and finding nothing closes nothing.
+        """
         for index in range(len(self._open) - 1, -1, -1):
-            if self._open[index].tag in closes:
+            if self._open[index].tag in tags:
                 del self._open[index:]
                 return
             if self._open[index].tag in scope:
@@ -596,19 +613,22 @@ def _is_hidden(attrs: list[tuple[str, str | None]]) -> bool:
     return False
 
 
-def _zero_size(attrs: list[tuple[str, str | None]], *, inherited: bool) -> bool:
+def _zero_size(tag: str, attrs: list[tuple[str, str | None]], *, inherited: bool) -> bool:
     """Whether text directly inside this element is set at zero size.
 
     The last declaration wins, as it does in CSS. A relative size of a zero parent is
-    still zero; any other size of its own makes the element readable again.
+    still zero; any other size of its own makes the element readable again, and that
+    includes the `<font size="3">` older templates still use.
     """
+    if tag == "font" and any(name.lower() == "size" and value for name, value in attrs):
+        inherited = False
     for name, value in attrs:
         if name.lower() != "style" or not value:
             continue
         sizes = _FONT_SIZE_RE.findall(value)
         if not sizes:
             continue
-        size = sizes[-1].strip()
+        size = "".join(sizes[-1]).strip()
         if _ZERO_LENGTH_RE.match(size):
             return True
         return inherited and bool(_RELATIVE_SIZE_RE.match(size))

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import quopri
+import time
 
 import pytest
 from motet_sources import (
@@ -386,6 +387,53 @@ def test_an_omitted_end_tag_does_not_leave_the_rest_hidden() -> None:
     assert "Visible." in html_to_text(
         '<table><tr style="display:none"><td>Secret.<tr><td>Visible.</table>'
     )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<div><p>One.</p><p>Two.</p></div><div>Three.</div>",
+        "<table><tr><td><p>One.</p><p>Two.</p></td></tr></table><p>Three.</p>",
+        "<h1>One.</h1>Two.<p>Three.</p>",
+        "<ul><li>One.<li>Two.</ul>Three.",
+    ],
+)
+def test_any_block_closes_an_unclosed_hidden_paragraph(body: str) -> None:
+    text = html_to_text(f'<p style="display:none">Secret.{body}')
+    assert "Secret." not in text
+    assert all(word in text for word in ("One.", "Two.", "Three."))
+
+
+@pytest.mark.parametrize(
+    "visible",
+    [
+        '<div style="font:14px/20px Arial">Visible.</div>',
+        '<div style="font:italic bold 14px Arial">Visible.</div>',
+        '<div style="font:700 14px Arial">Visible.</div>',
+        '<font size="3">Visible.</font>',
+    ],
+)
+def test_every_way_of_setting_a_size_makes_text_readable_again(visible: str) -> None:
+    assert "Visible." in html_to_text(f'<div style="font-size:0">{visible}</div>')
+
+
+@pytest.mark.parametrize("style", ["font:0/0 a", "font-size:0 !important", "font-size:0; color:"])
+def test_a_zero_size_is_recognised_however_it_is_spelled(style: str) -> None:
+    assert "Secret." not in html_to_text(f'<div style="{style}">Secret.</div><p>Visible.</p>')
+
+
+def test_words_in_a_zero_size_cell_keep_the_space_between_them() -> None:
+    sized = '<span style="font-size:14px">{}</span>'
+    html = f'<td style="font-size:0">{sized.format("Hello")} {sized.format("world")}</td>'
+    assert html_to_text(html).split() == ["Hello", "world"]
+
+
+def test_deeply_unclosed_markup_stays_cheap() -> None:
+    """Anyone can email the mailbox, and this used to take time quadratic in its length."""
+    started = time.monotonic()
+    text = html_to_text("<span>" * 20_000 + "</b>" * 20_000 + "Visible.")
+    assert "Visible." in text
+    assert time.monotonic() - started < 20
 
 
 def test_a_stray_end_tag_in_a_nested_cell_does_not_close_the_layout_around_it() -> None:
