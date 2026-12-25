@@ -308,6 +308,94 @@ def test_a_hidden_br_does_not_swallow_the_rest_of_the_message() -> None:
     assert "Still here." in text
 
 
+def test_a_hidden_image_does_not_swallow_the_rest_of_the_message() -> None:
+    """The commonest hidden element in email: an open-tracking pixel, never closed.
+
+    It is void too, and treated as a container it silently cut the newsletter off there.
+    """
+    pixel = '<img src="https://t.test/o.gif" width="1" height="1" style="display:none">'
+    text = html_to_text(f"<p>Start.</p>{pixel}<p>Still here.</p>")
+    assert "Start." in text
+    assert "Still here." in text
+
+
+MJML_BODY = (
+    '<table align="center" style="width:100%;"><tbody><tr>'
+    '<td style="direction:ltr;font-size:0px;padding:20px 0;text-align:center;">'
+    '<div style="font-size:0px;text-align:left;display:inline-block;width:100%;">'
+    '<table width="100%"><tbody>'
+    '<tr><td align="left" style="font-size:0px;padding:10px 25px;word-break:break-word;">'
+    '<div style="font-family:Arial;font-size:13px;line-height:1;">'
+    "Northwind Ventures led a $20M round in Acme, the company said on Tuesday.</div></td></tr>"
+    '<tr><td align="left" style="font-size:0px;padding:10px 25px;word-break:break-word;">'
+    '<table><tbody><tr><td style="width:550px;"><a href="https://example.com/story">'
+    '<img src="https://example.com/a.png" style="font-size:13px;"></a></td></tr></tbody></table>'
+    "</td></tr>"
+    '<tr><td align="left" style="font-size:0px;padding:10px 25px;word-break:break-word;">'
+    '<div style="font-family:Arial;font-size:13px;line-height:1;">'
+    "The round values Acme at $180M post-money, and brings total funding to $26M.</div></td></tr>"
+    "</tbody></table></div></td></tr></tbody></table>"
+)
+
+
+def test_a_zero_size_layout_cell_does_not_hide_the_text_sized_inside_it() -> None:
+    """MJML's markup. Every wrapper is `font-size:0px` and every text block sets its own.
+
+    Read as `display:none`, the whole newsletter rendered to no text and was refused as a
+    receipt, with nothing on any screen to say it had arrived.
+    """
+    extracted = extract_newsletter(
+        message(content_type='text/html; charset="utf-8"', body=MJML_BODY)
+    )
+    assert "led a $20M round" in extracted.text
+    assert "total funding to $26M" in extracted.text
+    assert extracted.links == ("https://example.com/story",)
+
+
+@pytest.mark.parametrize(
+    "inner", ["", "font-size:1em", "font-size:100%", "color:red", "font-size:inherit"]
+)
+def test_a_zero_size_is_inherited_until_something_sets_a_real_one(inner: str) -> None:
+    text = html_to_text(
+        f'<div style="font-size:0"><span style="{inner}">Secret.</span></div><p>Visible.</p>'
+    )
+    assert "Secret." not in text
+    assert "Visible." in text
+
+
+@pytest.mark.parametrize("style", ["font-size:0.95em", "max-height:0.5em", "font-size: 0.8rem"])
+def test_a_fraction_is_not_zero(style: str) -> None:
+    assert "Visible prose." in html_to_text(f'<p style="{style}">Visible prose.</p>')
+
+
+def test_a_hidden_block_stays_hidden_past_a_nested_element_of_the_same_name() -> None:
+    text = html_to_text(
+        '<div style="display:none"><div>Secret one.</div>Secret two.'
+        '<span style="font-size:14px">Secret three.</span></div><p>Visible.</p>'
+    )
+    assert "Secret" not in text
+    assert "Visible." in text
+
+
+def test_an_omitted_end_tag_does_not_leave_the_rest_hidden() -> None:
+    """HTML lets `</p>`, `</li>`, `</td>` and `</tr>` be left out, and email does."""
+    assert "Visible." in html_to_text('<p style="display:none">Secret.<p>Visible.')
+    assert "Visible." in html_to_text(
+        '<table><tr><td style="display:none">Secret.<td>Visible.</table>'
+    )
+    assert "Visible." in html_to_text(
+        '<table><tr style="display:none"><td>Secret.<tr><td>Visible.</table>'
+    )
+
+
+def test_a_stray_end_tag_in_a_nested_cell_does_not_close_the_layout_around_it() -> None:
+    text = html_to_text(
+        '<td style="font-size:0"><div style="font-size:14px"><table><tr><td>One.</div></td>'
+        "<td>Two.</td></tr></table>Three.</div></td>"
+    )
+    assert all(word in text for word in ("One.", "Two.", "Three."))
+
+
 # --- the links the text deliberately throws away -------------------------------------
 #
 # `text` keeps no URL — a briefing is spoken, and a 600-character tracking redirect is not

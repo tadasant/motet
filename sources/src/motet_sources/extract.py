@@ -101,10 +101,59 @@ _BLOCK_TAGS: Final = frozenset(
 #: mail client shows in the message list — inside one of these, so without this check the
 #: extracted text opens with a sentence no human ever saw on screen.
 _HIDDEN_STYLE_RE: Final = re.compile(
-    r"(display\s*:\s*none)|(visibility\s*:\s*hidden)|(font-size\s*:\s*0)"
-    r"|(max-height\s*:\s*0)|(mso-hide\s*:\s*all)|(opacity\s*:\s*0(\.0*)?\s*(;|$))",
+    r"(display\s*:\s*none)|(visibility\s*:\s*hidden)"
+    r"|(max-height\s*:\s*0+(\.0*)?(?![\d.]))"
+    r"|(mso-hide\s*:\s*all)|(opacity\s*:\s*0(\.0*)?\s*(;|$))",
     re.IGNORECASE,
 )
+
+#: A ``font-size`` declaration's value. Kept apart from :data:`_HIDDEN_STYLE_RE` because a
+#: zero font size does not hide an element the way ``display:none`` does: it is inherited,
+#: and any descendant that sets a size of its own is visible again. MJML — the generator
+#: behind a large share of newsletters — puts ``font-size:0px`` on *every* wrapper cell, to
+#: close the gaps between inline-block columns, and the real size on the block inside it.
+_FONT_SIZE_RE: Final = re.compile(r"(?:^|;)\s*font-size\s*:\s*([^;]+)", re.IGNORECASE)
+
+#: A length of nothing, in any unit: ``0``, ``0px``, ``0.0em`` — and not ``0.95em``.
+_ZERO_LENGTH_RE: Final = re.compile(r"0*\.?0+\.?(?![\d.])")
+
+#: A size relative to the parent's, which is still nothing when the parent's is nothing.
+_RELATIVE_SIZE_RE: Final = re.compile(
+    r"[\d.]+\s*(?:em|%)|inherit|unset|smaller|larger", re.IGNORECASE
+)
+
+#: Elements that have no end tag, so nothing can be *inside* one and nothing will ever close
+#: one. A tracking pixel is ``<img style="display:none">`` in most newsletters there are.
+_VOID_TAGS: Final = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+#: Elements whose end tag HTML lets an author leave out, mapped to what an opening one
+#: closes and to the elements that search never looks past. Email leaves them out
+#: constantly, and an open element that never closed would keep its visibility for the rest
+#: of the message.
+_IMPLIED_END: Final[dict[str, tuple[frozenset[str], frozenset[str]]]] = {
+    "p": (frozenset({"p"}), frozenset({"div", "table", "td", "th", "li", "blockquote"})),
+    "li": (frozenset({"li"}), frozenset({"ul", "ol", "table"})),
+    "td": (frozenset({"td", "th"}), frozenset({"table", "tr"})),
+    "th": (frozenset({"td", "th"}), frozenset({"table", "tr"})),
+    "tr": (frozenset({"tr"}), frozenset({"table"})),
+}
 
 #: Where the newsletter stops and the machinery starts. Matched against a whole stripped
 #: line, anchored, so a sentence that merely mentions unsubscribing is not a cut point.
@@ -183,6 +232,12 @@ _CP1252_SUPERSETS: Final = frozenset({"iso-8859-1", "iso8859-1", "latin-1", "lat
 #: Rules, ASCII art dividers, and the `=====` a plain-text newsletter separates sections
 #: with. Kept as a single blank line rather than removed, so section boundaries survive.
 _DIVIDER_RE: Final = re.compile(r"^\s*[-=_*~•·—–\s]{2,}\s*$")
+
+#: How far out an end tag may reach: a table's own tags as far as their table, and
+#: everything else as far as its cell.
+_TABLE_TAGS: Final = frozenset({"table", "tbody", "td", "tfoot", "th", "thead", "tr"})
+_TABLE_SCOPE: Final = frozenset({"table"})
+_CELL_SCOPE: Final = frozenset({"table", "td", "th"})
 
 
 class ExtractionError(ValueError):
@@ -411,6 +466,17 @@ def _decode_part(part: Message) -> str:
 # --- HTML ----------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _OpenElement:
+    """One element the parser is inside, and what it does to the text within it."""
+
+    tag: str
+    #: Nothing in here is on the screen, whatever a descendant says about itself.
+    hidden: bool
+    #: Text in here is set at no size — until a descendant sets one.
+    zero_size: bool
+
+
 class _TextExtractor(HTMLParser):
     """Flatten newsletter HTML to readable lines.
 
@@ -427,8 +493,18 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._chunks: list[str] = []
         self._suppress_depth = 0
-        self._hidden_stack: list[str] = []
+        self._open: list[_OpenElement] = []
         self._links: list[str] = []
+
+    @property
+    def _hidden(self) -> bool:
+        """Inside something nobody can see, images and links included."""
+        return bool(self._open) and self._open[-1].hidden
+
+    @property
+    def _unreadable(self) -> bool:
+        """Text here is not on the screen: hidden outright, or set at no size at all."""
+        return bool(self._open) and (self._open[-1].hidden or self._open[-1].zero_size)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _DROPPED_TAGS:
@@ -436,46 +512,73 @@ class _TextExtractor(HTMLParser):
             return
         if self._suppress_depth:
             return
-        if tag == "a" and not self._hidden_stack:
+        self._close_implied(tag)
+        if tag == "a" and not self._hidden:
             # Collected under exactly the visibility rules the text is: a link inside a
             # hidden preheader is a tracking pixel's cousin, and a link inside a <script>
             # or <style> is not a link at all. A *visible* footer link survives, which is
             # deliberate — the footer cut happens on lines, later, and a publisher's
             # "manage preferences" link is on the same host as its articles, so no cut here
             # could tell them apart anyway. The agent is handed every match and picks.
+            #
+            # A zero font size is the one difference: it hides words and not pictures, and
+            # a linked image in a zero-size cell is how MJML draws every one.
             self._links.extend(
                 value.strip()
                 for name, value in attrs
                 if name.lower() == "href" and value and _WEB_URL_RE.match(value.strip())
             )
-        if _is_hidden(attrs):
-            # Tracked by tag name so the matching end tag closes it. Void elements never
-            # get here with content to hide, so an unbalanced hidden `<br>` cannot wedge
-            # the parser into swallowing the rest of the message.
-            if tag != "br":
-                self._hidden_stack.append(tag)
-                return
-        if self._hidden_stack:
-            return
-        if tag in _BLOCK_TAGS:
+        if tag not in _VOID_TAGS:
+            # A void element is never opened: it has no content to hide and no end tag to
+            # close it, so a hidden tracking pixel would hide the rest of the message.
+            self._open.append(
+                _OpenElement(
+                    tag=tag,
+                    hidden=self._hidden or _is_hidden(attrs),
+                    zero_size=_zero_size(
+                        attrs, inherited=bool(self._open) and self._open[-1].zero_size
+                    ),
+                )
+            )
+        if tag in _BLOCK_TAGS and not self._hidden:
             self._chunks.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _DROPPED_TAGS:
             self._suppress_depth = max(0, self._suppress_depth - 1)
             return
-        if self._hidden_stack and self._hidden_stack[-1] == tag:
-            self._hidden_stack.pop()
+        if self._suppress_depth:
             return
-        if self._suppress_depth or self._hidden_stack:
-            return
-        if tag in _BLOCK_TAGS:
+        was_hidden = self._hidden
+        # Closes everything still open inside it, which is what a browser does with
+        # `<div><span></div>`. An end tag matching nothing open in this cell is ignored: a
+        # stray `</div>` in a nested table must not close the layout around it.
+        scope = _TABLE_SCOPE if tag in _TABLE_TAGS else _CELL_SCOPE
+        for index in range(len(self._open) - 1, -1, -1):
+            if self._open[index].tag == tag:
+                del self._open[index:]
+                break
+            if self._open[index].tag in scope:
+                break
+        if tag in _BLOCK_TAGS and not was_hidden:
             self._chunks.append("\n")
 
     def handle_data(self, data: str) -> None:
-        if self._suppress_depth or self._hidden_stack:
+        if self._suppress_depth or self._unreadable:
             return
         self._chunks.append(data)
+
+    def _close_implied(self, tag: str) -> None:
+        """Close what an opening ``tag`` ends without an end tag of its own."""
+        closes, scope = _IMPLIED_END.get(tag, (frozenset[str](), frozenset[str]()))
+        if not closes:
+            return
+        for index in range(len(self._open) - 1, -1, -1):
+            if self._open[index].tag in closes:
+                del self._open[index:]
+                return
+            if self._open[index].tag in scope:
+                return
 
     def text(self) -> str:
         return "".join(self._chunks)
@@ -491,6 +594,25 @@ def _is_hidden(attrs: list[tuple[str, str | None]]) -> bool:
         if name.lower() == "style" and value and _HIDDEN_STYLE_RE.search(value):
             return True
     return False
+
+
+def _zero_size(attrs: list[tuple[str, str | None]], *, inherited: bool) -> bool:
+    """Whether text directly inside this element is set at zero size.
+
+    The last declaration wins, as it does in CSS. A relative size of a zero parent is
+    still zero; any other size of its own makes the element readable again.
+    """
+    for name, value in attrs:
+        if name.lower() != "style" or not value:
+            continue
+        sizes = _FONT_SIZE_RE.findall(value)
+        if not sizes:
+            continue
+        size = sizes[-1].strip()
+        if _ZERO_LENGTH_RE.match(size):
+            return True
+        return inherited and bool(_RELATIVE_SIZE_RE.match(size))
+    return inherited
 
 
 def parse_html(html: str) -> tuple[str, list[str]]:
