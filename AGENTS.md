@@ -1691,12 +1691,12 @@ Four things about it are the decision:
   cannot tell "no long jobs" from "the keeper never ran".
 
 **The retry ceiling is applied to the claim as well as to the failure**, because a worker
-that dies mid-job never reaches `jobs.fail`. `_execute` gives up on a claim past
+that dies or wedges mid-job never reaches `jobs.fail`. `_execute` gives up on a claim past
 `DEFAULT_MAX_ATTEMPTS` (`jobs.past_ceiling`) without running the stage: the domain object
 is marked failed and the row is settled. Until it did, a job that killed its worker every
 time was reclaimed on every lease expiry for ever and billed each time, with the episode
-still saying `rendering`. The work fence below is asked first, so work that landed is
-completed however many claims it took.
+still saying `rendering`. The work fence below is asked first, and again as the row is
+settled, so work that landed is completed however many claims it took.
 
 **What this does not do is version the audio object.** Both renders wrote the same
 `audio_key` and the second replaced the first, which is the quieter half of motet#53 — but

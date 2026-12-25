@@ -562,10 +562,28 @@ def past_ceiling(job: Job, *, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> bool:
 
     Only a job whose last allowed attempt ended without an outcome gets here. An attempt
     that *raises* on the last try is settled by :func:`fail` and never claimed again, so
-    this is a worker that died mid-job — out of memory, a task timeout, a SIGKILL — and
-    whose row the stale-lease arm of :data:`CLAIM_SQL` handed to somebody else.
+    this is a worker that died mid-job — out of memory, a task timeout, a SIGKILL — or one
+    wedged past :data:`MAX_LEASE_EXTENSION_SECONDS`, whose row the stale-lease arm of
+    :data:`CLAIM_SQL` handed to somebody else.
     """
     return job.attempts > max_attempts
+
+
+def give_up(conn: psycopg.Connection[Any], job: Job, error: str) -> bool:
+    """Settle a job that is :func:`past_ceiling`. False if its work has landed after all.
+
+    The work fence is read again here because the claim's copy can be out of date: the
+    earlier attempt may be wedged rather than dead, and may commit in between. The caller
+    has already written the domain row, so it must roll that back on a False.
+    """
+    settled = conn.execute(
+        """
+        UPDATE jobs SET state = 'failed', last_error = %s, updated_at = now()
+        WHERE id = %s AND work_committed_attempt IS NULL
+        """,
+        (error[:2000], job.id),
+    )
+    return settled.rowcount == 1
 
 
 def fail(
