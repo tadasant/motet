@@ -119,7 +119,7 @@ _FONT_SIZE_RE: Final = re.compile(
 )
 
 #: A length of nothing, in any unit: ``0``, ``0px``, ``0.0em`` — and not ``0.95em``.
-_ZERO_LENGTH_RE: Final = re.compile(r"0*\.?0+\.?(?![\d.])")
+_ZERO_LENGTH_RE: Final = re.compile(r"(?:0+(?:\.0*)?|\.0+)(?![\d.])")
 
 #: A size relative to the parent's, which is still nothing when the parent's is nothing.
 _RELATIVE_SIZE_RE: Final = re.compile(

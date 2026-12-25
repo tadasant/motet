@@ -433,6 +433,8 @@ def test_deeply_unclosed_markup_stays_cheap() -> None:
     started = time.monotonic()
     text = html_to_text("<span>" * 20_000 + "</b>" * 20_000 + "Visible.")
     assert "Visible." in text
+    zeros = "0" * 100_000
+    assert "Visible." in html_to_text(f'<p style="font-size:{zeros}1px">Visible.</p>')
     assert time.monotonic() - started < 20
 
 
