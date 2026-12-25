@@ -391,7 +391,10 @@ def _cdata(
     neutralized any ``]]>`` in the content, which is the one sequence that could close the
     section early and produce a document that is not well-formed.
     """
-    token = f"{_CDATA_TOKEN_PREFIX}-{nonce}-{len(pending)}"
+    # The trailing `-end` is what makes one token never a prefix of another. Without it,
+    # replacing `…-1` also rewrote the start of `…-10` to `…-19`, so from the eleventh
+    # episode on, an item carried another episode's show notes.
+    token = f"{_CDATA_TOKEN_PREFIX}-{nonce}-{len(pending)}-end"
     pending[token] = markup
     element = ET.SubElement(parent, tag)
     element.text = token

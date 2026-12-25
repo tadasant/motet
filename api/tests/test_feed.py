@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import io
 import struct
+import xml.etree.ElementTree as ET
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,6 +25,7 @@ import podcastparser
 import pytest
 from motet_api.feed import (
     ARTWORK_PATH,
+    CONTENT_NS,
     FeedMetadata,
     artwork_bytes,
     artwork_url,
@@ -303,6 +306,29 @@ def test_the_feed_carries_show_notes_in_both_forms() -> None:
     assert "Acme raises $20M" in entry.description
     # `content:encoded` is where feedparser puts the richer form.
     assert any("<ol" in content.value for content in entry.content)
+
+
+def test_every_item_carries_its_own_show_notes_past_ten_episodes() -> None:
+    """One placeholder must not match inside another.
+
+    The tokens are numbered and swapped in by exact replacement, so `…-1` used to match the
+    start of `…-10`: from the eleventh episode on, an item carried the second item's notes
+    and quotes. The document stayed valid XML and nothing reported it.
+    """
+    count = 25
+    episodes = [
+        replace(_episode(segments=[_segment(f"ni_{n}", 0, 5_000)]), id=f"ep_{n}")
+        for n in range(count)
+    ]
+    titles = {f"ni_{n}": f"Story number {n}." for n in range(count)}
+    document = render_feed(_metadata(), episodes, titles)
+
+    items = ET.fromstring(document).findall("channel/item")
+    assert len(items) == count
+    for n, item in enumerate(items):
+        notes = item.findtext(f"{{{CONTENT_NS}}}encoded")
+        assert notes == show_notes_html(episodes[n], titles)
+        assert f"Story number {n}." in notes
 
 
 def test_the_feed_advertises_a_transcript_and_chapters() -> None:
