@@ -651,7 +651,7 @@ bin/local-env                 # needs a service account key, and the network
 bin/dev                       # needs a Docker daemon (or --no-db), and never returns
 ```
 
-**No Docker daemon is a supported way to work, and most agent sessions have none.** Point
+**Working without a Docker daemon is supported, in an agent session or anywhere else.** Point
 `DATABASE_URL` at any Postgres 16 you can reach, create a database for this clone, and
 `bin/ci`, `bin/migrate` and `bin/dev --no-db` all run; only `bin/build-images` is left to
 CI. `CONTRIBUTING.md`, "Without Docker", has the commands. Take the connection details from

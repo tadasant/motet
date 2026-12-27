@@ -505,7 +505,7 @@ class TestTheOneShotStepsFailLoudly:
         docker.write_text("#!/bin/sh\nexit 1\n")
         docker.chmod(0o755)
         monkeypatch.setenv("PATH", str(tmp_path))
-        with pytest.raises(DevError, match="no Docker daemon answered.*--no-db"):
+        with pytest.raises(DevError, match="could not reach a Docker daemon.*--no-db"):
             compose_up(tmp_path)
 
     def test_failed_migrations_name_the_database_without_its_password(

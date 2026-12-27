@@ -467,7 +467,7 @@ def compose_up(root: Path) -> None:
     )
     if result != 0:
         if not _docker_daemon_answers():
-            raise DevError(f"no Docker daemon answered. {WITHOUT_DOCKER}")
+            raise DevError(f"could not reach a Docker daemon. {WITHOUT_DOCKER}")
         raise DevError(
             "`docker compose up -d --wait` failed. If a Postgres from the old manual "
             "instructions is still bound to 5432, `docker rm -f motet-pg` and try again."

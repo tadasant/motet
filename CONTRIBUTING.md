@@ -81,8 +81,8 @@ pytest's header line, so `psql` on it is a copy and paste.
 ### Without Docker
 
 Compose is a convenience, not a dependency: `bin/ci`, `bin/migrate` and `bin/dev --no-db`
-need only a `DATABASE_URL`. This is the path for a machine with no Docker daemon, most
-agent sessions included.
+need only a `DATABASE_URL`. This is the path for a machine with no Docker daemon, including
+an agent session that has none.
 
 You need the connection details of a Postgres 16 server:
 
@@ -93,23 +93,24 @@ You need the connection details of a Postgres 16 server:
 **An agent session should take these from its platform's documentation or environment, not
 guess them.** They are not written here, because this repository is public.
 
-Create one database per clone. Run everything below from the repo root, in one shell:
+Create one database per clone. Run everything below from the repo root, in one shell. If
+your connection needs a query string, append it to both URLs.
 
 ```bash
-export ADMIN_URL='postgresql://USER:PASSWORD@HOST:5432/postgres'
-export CLONE_DB="motet_$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '_' | tail -c 40)"
+export SERVER_URL='postgresql://USER:PASSWORD@HOST:5432'
+export ADMIN_URL="$SERVER_URL/postgres"
+export CLONE_DB="motet_clone_$(printf %s "$(hostname):$PWD" | cksum | cut -d' ' -f1)"
 
-uv run python -c 'import os, psycopg; psycopg.connect(os.environ["ADMIN_URL"], autocommit=True).execute("CREATE DATABASE " + os.environ["CLONE_DB"])'
-export DATABASE_URL="${ADMIN_URL%/*}/$CLONE_DB"
+uv run python -c 'import os, psycopg; psycopg.connect(os.environ["ADMIN_URL"], autocommit=True).execute("CREATE DATABASE " + os.environ["CLONE_DB"])' &&
+  export DATABASE_URL="$SERVER_URL/$CLONE_DB"
 ```
 
-Then work as usual:
+The name is derived from the host and the clone's path, so it is the same every time you run
+this here. "Already exists" therefore means you created it earlier: export `DATABASE_URL` as
+above and carry on.
 
-```bash
-bin/migrate          # apply the migrations
-bin/ci               # the whole check suite
-bin/dev --no-db      # API, worker and SPA against that database
-```
+Then work as usual: `bin/migrate` applies the migrations, `bin/ci` runs the whole check
+suite, and `bin/dev --no-db` runs the API, worker and SPA against that database.
 
 Drop it when you are done:
 
@@ -117,15 +118,15 @@ Drop it when you are done:
 uv run python -c 'import os, psycopg; psycopg.connect(os.environ["ADMIN_URL"], autocommit=True).execute("DROP DATABASE IF EXISTS " + os.environ["CLONE_DB"] + " WITH (FORCE)")'
 ```
 
-Treat a shared server as scratch space. Never put real data there, expect it to be wiped
-without notice (create the database again and re-run `bin/migrate`), and touch no database
-but your own.
+Treat a shared server as scratch space: never put real data there, assume it may be wiped at
+any time (create the database again and re-run `bin/migrate`), and touch no database but
+your own.
 
 **What still needs a daemon is `bin/build-images`**, which builds and smoke-tests the
 container images. Leave it to CI: the `images` job runs it on every push to `main` and every
-pull request from a branch of this repo. If you changed a Dockerfile, a dependency or
-anything else that goes into an image, that job is your only check, so read its result. The
-`docker compose down` and `docker rm` lines above do not apply to you.
+pull request into `main` from a branch of this repo. If you changed a Dockerfile, a
+dependency or anything else that goes into an image, that job is your only check, so read
+its result.
 
 ## One CI command
 
