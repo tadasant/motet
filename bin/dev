@@ -10,8 +10,8 @@
 # See tools/dev.py for what it supervises and why nothing but Postgres is containerised,
 # and CONTRIBUTING.md for the loop this belongs to.
 #
-# NOT in bin/ci, for `bin/build-images`' reason: it needs a Docker daemon, and `bin/ci`
-# needs only a Postgres. It is also the opposite of a CI run — it starts processes and
+# NOT in bin/ci, for `bin/build-images`' reason: by default it needs a Docker daemon, and
+# `bin/ci` needs only a Postgres. It is also the opposite of a CI run — it starts processes and
 # waits, where every check in `bin/ci` finishes.
 #
 # Deliberately does NOT set UV_ENV_FILE. `uv run` reads no .env without it, real mode

@@ -644,12 +644,19 @@ which is that a run is offline, free and fake; and one is the opposite of its *s
 because every check in `bin/ci` finishes and this one starts processes and waits:
 
 ```bash
-bin/build-images              # needs a Docker daemon
+bin/build-images              # needs a Docker daemon; without one, CI's `images` job runs it
 ios/bin/build-app             # needs Xcode
 bin/check-openrouter-models   # needs OpenRouter's live model list
 bin/local-env                 # needs a service account key, and the network
-bin/dev                       # needs a Docker daemon, and never returns
+bin/dev                       # needs a Docker daemon (or --no-db), and never returns
 ```
+
+**Working without a Docker daemon is supported, in an agent session or anywhere else.** Point
+`DATABASE_URL` at any Postgres 16 you can reach, create a database for this clone, and
+`bin/ci`, `bin/migrate` and `bin/dev --no-db` all run; only `bin/build-images` is left to
+CI. `CONTRIBUTING.md`, "Without Docker", has the commands. Take the connection details from
+your platform's documentation or environment rather than guessing a hostname, and never
+write them into this repo.
 
 `bin/build-images` builds and smoke-tests the four container images, and it is its own
 script because it needs a **Docker daemon** — `bin/ci` needs only Postgres, and a laptop

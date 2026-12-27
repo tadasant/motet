@@ -493,7 +493,19 @@ class TestTheOneShotStepsFailLoudly:
     ) -> None:
         monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/docker")
         monkeypatch.setattr(tools.dev, "_run", lambda *a, **k: 1)
+        monkeypatch.setattr(tools.dev, "_docker_daemon_answers", lambda: True)
         with pytest.raises(DevError, match="motet-pg"):
+            compose_up(tmp_path)
+
+    def test_a_docker_cli_with_no_daemon_says_what_to_do_instead(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The CLI is installed and nothing answers it, driven through a real executable."""
+        docker = tmp_path / "docker"
+        docker.write_text("#!/bin/sh\nexit 1\n")
+        docker.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        with pytest.raises(DevError, match="could not reach a Docker daemon.*--no-db"):
             compose_up(tmp_path)
 
     def test_failed_migrations_name_the_database_without_its_password(

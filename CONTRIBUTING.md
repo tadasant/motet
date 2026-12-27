@@ -15,8 +15,10 @@ change you had in mind may well get built.
 
 ## Development setup
 
-You need **Python 3.13**, **Node 22**, **[uv](https://docs.astral.sh/uv/)**, and **Docker**
-(for Postgres — nothing else runs in a container).
+You need **Python 3.13**, **Node 22**, **[uv](https://docs.astral.sh/uv/)**, and a
+**Postgres 16**. The usual way to get the Postgres is **Docker**, which is what this section
+assumes (nothing else runs in a container). No Docker daemon? Any Postgres 16 you can reach
+does instead: see [Without Docker](#without-docker).
 
 ```bash
 bin/dev        # Postgres, migrations, API, worker, SPA — one Ctrl-C stops it
@@ -63,10 +65,6 @@ motet-pg` first — compose cannot have the port while it is held.
 `.env.example` is the documented shape of the environment; nothing above needs it, because
 every default already points at the compose Postgres.
 
-**Running your own Postgres 16 instead is still supported** — compose is a convenience, not
-a dependency, and `bin/ci` still needs only a Postgres. Create both databases on it, point
-`DATABASE_URL` at `motet_dev`, and pass `bin/dev --no-db` so nothing touches compose.
-
 > Without a `DATABASE_URL`, the migration-apply tests **skip** rather than fail, so a quick
 > `uv run pytest` works with no database. CI always has one, so that path is always covered
 > there — but a green local run with Postgres missing has not exercised it.
@@ -79,6 +77,56 @@ not there. Two runs at once is now fine, and so is `bin/ci` while another one is
 
 Set `MOTET_TEST_KEEP_DATABASE=1` to keep the database after a failing run — the name is in
 pytest's header line, so `psql` on it is a copy and paste.
+
+### Without Docker
+
+Compose is a convenience, not a dependency: `bin/ci`, `bin/migrate` and `bin/dev --no-db`
+need only a `DATABASE_URL`. This is the path for a machine with no Docker daemon, including
+an agent session that has none.
+
+You need the connection details of a Postgres 16 server:
+
+- a login that is a superuser or has `CREATEDB`, because pytest creates a database per run;
+- the name of the server's default admin database, usually `postgres`, which you connect to
+  in order to create your own. The login's own name is often *not* a database.
+
+**An agent session should take these from its platform's documentation or environment, not
+guess them.** They are not written here, because this repository is public.
+
+Create one database per clone. Run everything below from the repo root, in one shell. If
+your connection needs a query string, append it to both URLs.
+
+```bash
+export SERVER_URL='postgresql://USER:PASSWORD@HOST:5432'
+export ADMIN_URL="$SERVER_URL/postgres"
+export CLONE_DB="motet_clone_$(printf %s "$(hostname):$PWD" | cksum | cut -d' ' -f1)"
+
+uv run python -c 'import os, psycopg; psycopg.connect(os.environ["ADMIN_URL"], autocommit=True).execute("CREATE DATABASE " + os.environ["CLONE_DB"])' &&
+  export DATABASE_URL="$SERVER_URL/$CLONE_DB"
+```
+
+The name is derived from the host and the clone's path, so it is the same every time you run
+this here. "Already exists" therefore means you created it earlier: export `DATABASE_URL` as
+above and carry on.
+
+Then work as usual: `bin/migrate` applies the migrations, `bin/ci` runs the whole check
+suite, and `bin/dev --no-db` runs the API, worker and SPA against that database.
+
+Drop it when you are done:
+
+```bash
+uv run python -c 'import os, psycopg; psycopg.connect(os.environ["ADMIN_URL"], autocommit=True).execute("DROP DATABASE IF EXISTS " + os.environ["CLONE_DB"] + " WITH (FORCE)")'
+```
+
+Treat a shared server as scratch space: never put real data there, assume it may be wiped at
+any time (create the database again and re-run `bin/migrate`), and touch no database but
+your own.
+
+**What still needs a daemon is `bin/build-images`**, which builds and smoke-tests the
+container images. Leave it to CI: the `images` job runs it on every push to `main` and every
+pull request into `main` from a branch of this repo. If you changed a Dockerfile, a
+dependency or anything else that goes into an image, that job is your only check, so read
+its result.
 
 ## One CI command
 
