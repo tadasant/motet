@@ -15,8 +15,10 @@ change you had in mind may well get built.
 
 ## Development setup
 
-You need **Python 3.13**, **Node 22**, **[uv](https://docs.astral.sh/uv/)**, and **Docker**
-(for Postgres — nothing else runs in a container).
+You need **Python 3.13**, **Node 22**, **[uv](https://docs.astral.sh/uv/)**, and a
+**Postgres 16**. The usual way to get the Postgres is **Docker**, which is what this section
+assumes (nothing else runs in a container). No Docker daemon? Any Postgres 16 you can reach
+does instead: see [Without Docker](#without-docker).
 
 ```bash
 bin/dev        # Postgres, migrations, API, worker, SPA — one Ctrl-C stops it
@@ -63,10 +65,6 @@ motet-pg` first — compose cannot have the port while it is held.
 `.env.example` is the documented shape of the environment; nothing above needs it, because
 every default already points at the compose Postgres.
 
-**Running your own Postgres 16 instead is still supported** — compose is a convenience, not
-a dependency, and `bin/ci` still needs only a Postgres. Create both databases on it, point
-`DATABASE_URL` at `motet_dev`, and pass `bin/dev --no-db` so nothing touches compose.
-
 > Without a `DATABASE_URL`, the migration-apply tests **skip** rather than fail, so a quick
 > `uv run pytest` works with no database. CI always has one, so that path is always covered
 > there — but a green local run with Postgres missing has not exercised it.
@@ -79,6 +77,55 @@ not there. Two runs at once is now fine, and so is `bin/ci` while another one is
 
 Set `MOTET_TEST_KEEP_DATABASE=1` to keep the database after a failing run — the name is in
 pytest's header line, so `psql` on it is a copy and paste.
+
+### Without Docker
+
+Compose is a convenience, not a dependency: `bin/ci`, `bin/migrate` and `bin/dev --no-db`
+need only a `DATABASE_URL`. This is the path for a machine with no Docker daemon, most
+agent sessions included.
+
+You need the connection details of a Postgres 16 server:
+
+- a login that is a superuser or has `CREATEDB`, because pytest creates a database per run;
+- the name of the server's default admin database, usually `postgres`, which you connect to
+  in order to create your own. The login's own name is often *not* a database.
+
+**An agent session should take these from its platform's documentation or environment, not
+guess them.** They are not written here, because this repository is public.
+
+Create one database per clone. Run everything below from the repo root, in one shell:
+
+```bash
+export ADMIN_URL='postgresql://USER:PASSWORD@HOST:5432/postgres'
+export CLONE_DB="motet_$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '_' | tail -c 40)"
+
+uv run python -c 'import os, psycopg; psycopg.connect(os.environ["ADMIN_URL"], autocommit=True).execute("CREATE DATABASE " + os.environ["CLONE_DB"])'
+export DATABASE_URL="${ADMIN_URL%/*}/$CLONE_DB"
+```
+
+Then work as usual:
+
+```bash
+bin/migrate          # apply the migrations
+bin/ci               # the whole check suite
+bin/dev --no-db      # API, worker and SPA against that database
+```
+
+Drop it when you are done:
+
+```bash
+uv run python -c 'import os, psycopg; psycopg.connect(os.environ["ADMIN_URL"], autocommit=True).execute("DROP DATABASE IF EXISTS " + os.environ["CLONE_DB"] + " WITH (FORCE)")'
+```
+
+Treat a shared server as scratch space. Never put real data there, expect it to be wiped
+without notice (create the database again and re-run `bin/migrate`), and touch no database
+but your own.
+
+**What still needs a daemon is `bin/build-images`**, which builds and smoke-tests the
+container images. Leave it to CI: the `images` job runs it on every push to `main` and every
+pull request from a branch of this repo. If you changed a Dockerfile, a dependency or
+anything else that goes into an image, that job is your only check, so read its result. The
+`docker compose down` and `docker rm` lines above do not apply to you.
 
 ## One CI command
 

@@ -426,6 +426,32 @@ def shadow_warning(names: Sequence[str], files: str) -> str:
 # -- the steps --------------------------------------------------------------------
 
 
+#: What to do instead of the compose Postgres, for either way of not having Docker.
+WITHOUT_DOCKER = (
+    "Export DATABASE_URL for any Postgres 16 you can reach and pass --no-db — see "
+    '"Without Docker" in CONTRIBUTING.md.'
+)
+
+
+def _docker_daemon_answers() -> bool:
+    """Whether a daemon is behind the ``docker`` CLI, which is often installed without one.
+
+    Asked only after ``docker compose up`` has failed, to say *which* failure it was, so a
+    machine with a working Docker never runs it. ``docker version`` exits nonzero when it
+    cannot reach a server.
+    """
+    try:
+        probe = subprocess.run(
+            ["docker", "version"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0
+
+
 def compose_up(root: Path) -> None:
     """Bring the stateful dependency up and wait for it to be *healthy*.
 
@@ -434,15 +460,14 @@ def compose_up(root: Path) -> None:
     server that is still executing its init scripts.
     """
     if shutil.which("docker") is None:
-        raise DevError(
-            "docker is not on PATH. Start a Postgres yourself and pass --no-db, or see "
-            "CONTRIBUTING.md."
-        )
+        raise DevError(f"docker is not on PATH. {WITHOUT_DOCKER}")
     result = _run(
         ["docker", "compose", "up", "-d", "--wait", DATABASE_SERVICE],
         cwd=root,
     )
     if result != 0:
+        if not _docker_daemon_answers():
+            raise DevError(f"no Docker daemon answered. {WITHOUT_DOCKER}")
         raise DevError(
             "`docker compose up -d --wait` failed. If a Postgres from the old manual "
             "instructions is still bound to 5432, `docker rm -f motet-pg` and try again."

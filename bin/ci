@@ -11,10 +11,20 @@
 # everything below. `bin/build-images` is still a script rather than YAML, for the same
 # reason this one is.
 #
-# Needs a Postgres. See CONTRIBUTING.md; DATABASE_URL below is the local default.
+# Needs a Postgres, which need not be in Docker. See CONTRIBUTING.md, "Without Docker";
+# DATABASE_URL below is the local default.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+# Nobody named a database and nothing is listening where the default points: say so now
+# rather than as a connection traceback after two dependency installs.
+if [ -z "${DATABASE_URL:-}" ] && ! (exec 3<>/dev/tcp/localhost/5432) 2>/dev/null; then
+  echo "bin/ci: DATABASE_URL is not set and nothing is listening on localhost:5432." >&2
+  echo "Start Postgres with \`docker compose up -d --wait\`, or export DATABASE_URL for any" >&2
+  echo "Postgres 16 you can reach — see \"Without Docker\" in CONTRIBUTING.md." >&2
+  exit 1
+fi
 
 export DATABASE_URL="${DATABASE_URL:-postgresql://postgres:postgres@localhost:5432/motet_test}"
 # Never let CI reach a vendor — invariant 7.
