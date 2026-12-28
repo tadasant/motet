@@ -72,7 +72,7 @@ jobs:
       MOTET_SWIFT_VERSION: "6.2"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Resolve dynamic service ports
         run: |
@@ -89,13 +89,13 @@ jobs:
       - name: Install uv
         # uv manages its own CPython (`requires-python` in the workspace), so there is no
         # setup-python step. The cache is GitHub's Actions cache, keyed on `uv.lock`.
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -104,7 +104,7 @@ jobs:
         # so it is restored from the Actions cache rather than downloaded on every run. The
         # key is the version and the install script, which is all the directory depends on.
         id: swift-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/swift
           key: swift-${{ env.MOTET_SWIFT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-ubuntu24.04-${{ hashFiles('ios/bin/install-swift-toolchain') }}
@@ -122,7 +122,7 @@ jobs:
         # step: `actions/cache` saves only when the whole job succeeds, so a red test would
         # otherwise mean re-downloading 1 GB on every run until something went green.
         if: steps.swift-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/swift
           key: ${{ steps.swift-cache.outputs.cache-primary-key }}
@@ -147,7 +147,7 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build and smoke-test the container images
         # Tags itself per run and removes its own containers and images on the way out,
@@ -255,7 +255,7 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Report the toolchain
         # Which Xcode a hosted runner ships changes without notice, and a Swift-version
@@ -314,7 +314,7 @@ jobs:
         # `always()`: a red run is the one whose video, screenshot and result bundle
         # somebody needs, and nobody here has a Mac to reproduce it on.
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-ui-test
           path: ${{ runner.temp }}/ui-test
